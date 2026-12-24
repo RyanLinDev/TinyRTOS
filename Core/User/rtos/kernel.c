@@ -119,9 +119,9 @@ int task_create(task_fn entry, void *arg, uint8_t prio) {
       t->next = NULL;
       t->stack_base = (uint32_t)task_stacks[i];
       stack_init(t, entry, arg);
-      uint32_t b = enter_critical(); /* 入队要进临界区（防被 SysTick 打断） */
+      portENTER_CRITICAL(); /* 入队要进临界区（保护就绪队列/位图） */
       ready_insert(t);
-      exit_critical(b);
+      portEXIT_CRITICAL();
       return i;
     }
   }
@@ -130,18 +130,18 @@ int task_create(task_fn entry, void *arg, uint8_t prio) {
 
 /* 主动让出 CPU 一次：悬起 PendSV 请求调度（当前任务仍在就绪队列） */
 void task_delete(tcb_t *task) {
-  uint32_t key = enter_critical();
+  portENTER_CRITICAL();
 
   if (task == NULL)
     task = current_tcb;
 
   if (task == NULL || task->state == TASK_FREE || task->state == TASK_DYING) {
-    exit_critical(key);
+    portEXIT_CRITICAL();
     return;
   }
 
   if (task != current_tcb && task->state != TASK_READY) {
-    exit_critical(key);
+    portEXIT_CRITICAL();
     return;
   }
 
@@ -153,13 +153,13 @@ void task_delete(tcb_t *task) {
   task->delay_ticks = 0;
 
   if (task == current_tcb) {
-    exit_critical(key);
+    portEXIT_CRITICAL();
     os_yield();
     while (1) {
     }
   }
 
-  exit_critical(key);
+  portEXIT_CRITICAL();
 }
 
 void task_exit(void) {
@@ -169,7 +169,7 @@ void task_exit(void) {
 }
 
 void os_yield(void) {
-  SCB->ICSR |= SCB_ICSR_PENDSVSET_Msk; /*挂机pendSV,请求CPU执行任务切换*/
+  portYIELD(); /* 挂机 PendSV，请求 CPU 执行任务切换 */
 }
 
 /* 阻塞延时：改状态 + 摘除就绪 + 让出 CPU。
@@ -179,12 +179,12 @@ void task_delay(uint32_t ticks) {
     os_yield();
     return;
   }
-  uint32_t b = enter_critical();
+  portENTER_CRITICAL();
   current_tcb->state = TASK_BLOCKED;
   current_tcb->delay_ticks = ticks;
   ready_remove(
       current_tcb); /* 从就绪摘除，别忘了！漏了会被调度两次 → 栈帧撕裂 */
-  exit_critical(b);
+  portEXIT_CRITICAL();
   os_yield(); /* 悬起 PendSV 切走 */
 }
 
@@ -225,33 +225,12 @@ void os_tick(void) {
 
   /* ③ 抢占判断：有更高优先级就绪？只悬起 PendSV，不直接切换（防重入） */
   if (ready_bitmap != 0u && ready_head[highest_prio()] != current_tcb)
-    SCB->ICSR |= SCB_ICSR_PENDSVSET_Msk;
+    portYIELD();
 }
 
-/* SysTick 中断服务：强符号，覆盖 startup 里的 weak 默认处理 */
-void SysTick_Handler(void) { os_tick(); }
-
-/* 启动内核（永不返回）：配优先级 + 启动 SysTick + 预选首任务 + SVC 启动 */
+/* 启动内核（永不返回）：硬件相关初始化全部收口到 port.c 的 xPortStartScheduler */
 void os_start(void) {
-  __disable_irq(); /* 配置期间关中断 */
-
-  NVIC_SetPriority(PendSV_IRQn, 15); /* PendSV 必须最低优先级 */
-  NVIC_SetPriority(SVCall_IRQn, 15); /* SVC 也最低（仅启动用一次） */
-
-  /* SysTick 1ms 时基。注意：SysTick_Config 内部会把优先级设成 15，
-   * 必须在它之后再覆盖为 5，否则 SysTick 和 PendSV 同级、进临界区被一起屏蔽 */
-  SysTick_Config(SystemCoreClock / 1000u);
-  NVIC_SetPriority(SysTick_IRQn, 5);
-
-  /* ★ 预选第一个任务，并显式设好 PSP/CONTROL */
-  os_schedule();                        /* current_tcb = 最高就绪任务 */
-  __set_PSP((uint32_t)current_tcb->sp); /* PSP = 首任务栈 */
-  __set_CONTROL(0x02);                  /* 线程模式用 PSP（SPSEL=1） */
-  __ISB();
-
-  __enable_irq();
-  __asm volatile("svc 0"); /* 触发 SVC_Handler 恢复首帧 → 首个任务开跑 */
-
-  while (1)
-    ;
+  (void)xPortStartScheduler();
+  while (1) {
+  }
 }

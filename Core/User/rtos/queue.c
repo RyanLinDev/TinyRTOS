@@ -11,15 +11,15 @@ void queue_init(queue_t *q, void *buf, uint32_t msg_size, uint32_t size) {
 
 /* send：满则一直等，腾出空位才写 */
 void queue_send(queue_t *q, const void *msg) {
-  uint32_t b = enter_critical();
+  portENTER_CRITICAL();
   while (q->count == q->size) {           /* 满 → 循环等空位 */
     current_tcb->state = TASK_BLOCKED;
     ready_remove(current_tcb);
     current_tcb->next = q->w_wait;
     q->w_wait = current_tcb;
-    exit_critical(b);
+    portEXIT_CRITICAL();
     os_yield();                           /* 被唤醒后回到 while 重新检查 */
-    b = enter_critical();                 /* ★ 重新进临界区 */
+    portENTER_CRITICAL();                 /* ★ 重新进临界区 */
   }
   memcpy((uint8_t*)q->buf + q->tail * q->msg_size, msg, q->msg_size);
   q->tail = (q->tail + 1) % q->size;
@@ -30,22 +30,22 @@ void queue_send(queue_t *q, const void *msg) {
     t->next = NULL;
     t->state = TASK_READY;
     ready_insert(t);
-    SCB->ICSR |= SCB_ICSR_PENDSVSET_Msk;
+    portYIELD();
   }
-  exit_critical(b);
+  portEXIT_CRITICAL();
 }
 
 /* recv：空则一直等，有数据才读 */
 void queue_recv(queue_t *q, void *msg) {
-  uint32_t b = enter_critical();
+  portENTER_CRITICAL();
   while (q->count == 0) {                 /* 空 → 循环等数据 */
     current_tcb->state = TASK_BLOCKED;
     ready_remove(current_tcb);
     current_tcb->next = q->r_wait;
     q->r_wait = current_tcb;
-    exit_critical(b);
+    portEXIT_CRITICAL();
     os_yield();
-    b = enter_critical();                 /* ★ 重新进临界区 */
+    portENTER_CRITICAL();                 /* ★ 重新进临界区 */
   }
   memcpy(msg, (uint8_t*)q->buf + q->head * q->msg_size, q->msg_size);
   q->head = (q->head + 1) % q->size;
@@ -56,7 +56,7 @@ void queue_recv(queue_t *q, void *msg) {
     t->next = NULL;
     t->state = TASK_READY;
     ready_insert(t);
-    SCB->ICSR |= SCB_ICSR_PENDSVSET_Msk;
+    portYIELD();
   }
-  exit_critical(b);
+  portEXIT_CRITICAL();
 }

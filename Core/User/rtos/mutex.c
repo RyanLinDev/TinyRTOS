@@ -1,6 +1,6 @@
 #include "mutex.h"
 #include "kernel.h"
-#include "port.h" /* enter_critical / exit_critical / SCB */
+#include "port.h" /* portENTER_CRITICAL / portEXIT_CRITICAL / portYIELD */
 #include <stdint.h>
 
 void mutex_init(mutex_t *m) {
@@ -16,20 +16,20 @@ void mutex_init(mutex_t *m) {
  *   从而消灭"高优先级任务被低优先级任务间接拖住"的优先级反转。
  * 是否启用继承由编译宏 MUTEX_INHERIT 控制（CMakeLists.txt 里开关）。 */
 void mutex_take(mutex_t *m) {
-  uint32_t b = enter_critical();
+  portENTER_CRITICAL();
 
   /* ① 没人持有 → 直接拿走，登记持有者 */
   if (m->owner == NULL) {
     m->owner = current_tcb;
     m->nest = 1;
-    exit_critical(b);
+    portEXIT_CRITICAL();
     return;
   }
 
   /* ② 自己已经持有（递归拿同一把锁）→ 计数 +1，直接放行 */
   if (m->owner == current_tcb) {
     m->nest++;
-    exit_critical(b);
+    portEXIT_CRITICAL();
     return;
   }
 
@@ -49,11 +49,11 @@ void mutex_take(mutex_t *m) {
     if (current_tcb->prio > m->prio)
       m->prio = current_tcb->prio; /* 记录本锁继承到的最高优先级 */
     prio_change(owner, current_tcb->prio); /* 提升（就绪链表位置跟着挪） */
-    SCB->ICSR |= SCB_ICSR_PENDSVSET_Msk;   /* 悬起 PendSV：抢占让位给提升后的持有者 */
+    portYIELD();                           /* 悬起 PendSV：抢占让位给提升后的持有者 */
   }
 #endif
 
-  exit_critical(b);
+  portEXIT_CRITICAL();
   os_yield(); /* 切走，等持有者释放锁 */
 }
 
@@ -62,17 +62,17 @@ void mutex_take(mutex_t *m) {
  * 没等待者 → 锁置为空闲。
  * 无论哪种都要【恢复持有者的基础优先级】（继承到此结束）并触发调度。 */
 void mutex_give(mutex_t *m) {
-  uint32_t b = enter_critical();
+  portENTER_CRITICAL();
 
   /* 没持有 / 不是持有者释放 → 错误用法，忽略 */
   if (m->owner == NULL || m->owner != current_tcb) {
-    exit_critical(b);
+    portEXIT_CRITICAL();
     return;
   }
 
   /* 递归锁：计数没减到 0 还不算真释放 */
   if (--m->nest > 0) {
-    exit_critical(b);
+    portEXIT_CRITICAL();
     return;
   }
 
@@ -90,12 +90,12 @@ void mutex_give(mutex_t *m) {
     ready_insert(w);
     m->owner = w; /* 锁交接给 w */
     m->nest = 1;
-    SCB->ICSR |= SCB_ICSR_PENDSVSET_Msk; /* 叫醒 w（若它优先级更高会来抢占） */
+    portYIELD();  /* 叫醒 w（若它优先级更高会来抢占） */
   } else {
     /* ③ 没人等 → 锁空闲 */
     m->owner = NULL;
   }
   m->prio = 0; /* 继承记录清零 */
 
-  exit_critical(b);
+  portEXIT_CRITICAL();
 }

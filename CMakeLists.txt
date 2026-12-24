@@ -46,6 +46,7 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
     Core/User/rtos/kernel.c
+    Core/User/rtos/port.c
     Core/User/rtos/switch.s
     Core/User/rtos/sem.c
     Core/User/rtos/queue.c

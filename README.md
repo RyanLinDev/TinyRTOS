@@ -86,8 +86,9 @@ Core/User/
 └── rtos/                   ← 内核全部源码（~700 行）
     ├── kernel.c/.h         调度器、任务创建/删除、时间片
     ├── tcb.h               TCB 结构与状态定义
-    ├── switch.s            PendSV 上下文切换（ARM 汇编）
-    ├── port.h              BASEPRI 临界区原语
+    ├── switch.s            PendSV / SVC 上下文切换（对应 FreeRTOS portASM.S）
+    ├── port.h              FreeRTOS 风格移植层接口（临界区宏、portYIELD、栈/优先级配置）
+    ├── port.c              硬件相关实现（vPortEnterCritical、SysTick 时基、xPortStartScheduler）
     ├── sem.c/.h            信号量
     ├── queue.c/.h          消息队列
     └── mutex.c/.h          递归互斥锁 + 优先级继承
